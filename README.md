@@ -1,6 +1,6 @@
 # AppWorld 上验证实验设置
 
-以 [ScholarEvolve 官方代码](https://github.com/UCSB-NLP-Chang/ScholarEvolve/tree/3ff3c73ac4849f0693a11e64a27e4048f5743bb7) 的 Initial Harness 为基础，使用 Qwen3.6-27B （原论文为 Qwen3.5-27B）模型，在 Appworld 上跑验证实验。
+以 [ScholarEvolve 官方代码](https://github.com/UCSB-NLP-Chang/ScholarEvolve/tree/3ff3c73ac4849f0693a11e64a27e4048f5743bb7) 的 Initial Harness 为基础，使用 Qwen3.6-27B 模型，在 Appworld 上跑验证实验。
 
 # AppWorld 任务介绍 
 一个 场景（scenario） 是同一种任务的模板；每个场景有 3 个任务变体，会改变指令中的参数、初始数据库状态等。比如三个变体都要求购买商品，但尺码或偏好颜色不同。三个变体算作三道独立题、一组题。
