@@ -1,43 +1,35 @@
-# ScholarEvolve AppWorld 完整历史基线
+# AppWorld 上验证实验设置
 
-以 [ScholarEvolve 官方代码](https://github.com/UCSB-NLP-Chang/ScholarEvolve/tree/3ff3c73ac4849f0693a11e64a27e4048f5743bb7) 的 Initial Harness 为基础，使用 Qwen3.6-27B，按 2、12、18、42 题依次完成冒烟、开发集验证、Normal 和 Challenge 抽样测试。每题运行一次，同一场景的任务变体独立启动。任务内历史沿用原版 ReAct 逻辑。
+以 [ScholarEvolve 官方代码](https://github.com/UCSB-NLP-Chang/ScholarEvolve/tree/3ff3c73ac4849f0693a11e64a27e4048f5743bb7) 的 Initial Harness 为基础，使用 Qwen3.6-27B （原论文为 Qwen3.5-27B）模型，在 Appworld 上跑验证实验。
 
-## 一次性准备
+# AppWorld 任务介绍 
+一个 场景（scenario） 是同一种任务的模板；每个场景有 3 个任务变体，会改变指令中的参数、初始数据库状态等。比如三个变体都要求购买商品，但尺码或偏好颜色不同。三个变体算作三道独立题、一组题。
 
-- ScholarEvolve 源码固定为 `3ff3c73ac4849f0693a11e64a27e4048f5743bb7`。若从实验 GitHub 仓库获取代码，先运行 `python prepare_source.py --out work/scholarevolve`，再进入该目录。该步骤只拉取官方源码、应用 runner 补丁并复制实验文件。
-- 独立准备 AppWorld commit `3f2d53c1a096805adc86bd05227463683cdc5154` 和数据 `0.2.0`。参照 [固定版本安装说明](https://github.com/StonyBrookNLP/appworld/blob/3f2d53c1a096805adc86bd05227463683cdc5154/README.md) 安装 `appworld` 和仓库资源。为 AppWorld Python 环境安装 `openai` 与 `httpx`。在新的数据根目录运行 `appworld download data --root <APPWORLD_ROOT> --mode minimal --version 0.2.0`，已有数据可直接复用。
-- 在 ScholarEvolve 源码目录执行 `python -m pip install -e .` 安装实验代码。推理环境单独安装 `vllm==0.27.1`，按 GPU 与驱动选用兼容的 PyTorch/CUDA 构建。
-- 模型是 [Qwen/Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B/tree/6a9e13bd6fc8f0983b9b99948120bc37f49c13e9)，固定 revision `6a9e13bd6fc8f0983b9b99948120bc37f49c13e9`。`serve` 将检查模型目录和 JSON 清单。若需生成本地清单，可用 `python model_manifest.py <MODEL_DIR> --out <MODEL_MANIFEST>` 按 Hugging Face 的文件校验值核对同一 revision。
+本实验在 Test-Normal 、 Test-Challenge 上各均匀抽样约 10 % 的样本。
 
-## 固定名单
+Dev：	          60 题 / 20 组 本实验抽样 14 题用于检查并修复代码
 
-从官方 dev 的两个不同场景挑各一题作为冒烟题，其中至少一题预计需要多个交互。准备阶段把这两个场景从 dev 抽样池排除，再按固定种子与 split 抽取其余场景，并保存输入名单和子集清单的哈希。若任何官方划分的规模或场景结构不匹配，先检查数据版本。
+Test-Normal：	  168 题 / 56 组 本实验抽样 18 题 / 6 组 
 
-```bash
-python appworld_qwen36.py prepare --appworld-root <APPWORLD_ROOT> --run-root runs/initial-qwen36 \
-  --smoke-id <DEV_TASK_A> --smoke-id <DEV_TASK_B>
-```
+Test-Challenge：417 题 / 139 组 本实验抽样 42 题 / 14 组
 
-## 在已分配的空闲 GPU 上运行
+每个任务变体独立初始化 AppWorld。第一次请求包含 ScholarEvolve 沿用的 AppWorld 最小提示词和当前任务指令。随后，agent 每轮生成一个 Python 代码块，runner 抽取并执行代码，把**模型可见回答和真实执行输出**按顺序追加到历史。下一轮发送初始提示和截至当时的完整可见历史，直到任务结束或触发停止条件。一个 Python 代码块可能调用多个 AppWorld API， **100 个环境步是 runner 的循环上限**。 [官方默认 Harness](https://github.com/UCSB-NLP-Chang/ScholarEvolve/blob/3ff3c73ac4849f0693a11e64a27e4048f5743bb7/scholarevolve/harness/defaults.py) ·
 
-在符合课题组资源安排的服务器上，为 TP=4 明确传入四个 GPU UUID。脚本在启动前核对当前进程和显存，并仅启动本进程的本地推理服务。推理窗口固定为 262,144，单次生成上限为 65,536，thinking 开启，`temperature=0.0`，每题最多 100 个环境步。
+工具接口、上下文管理、技能、记忆和工作流均使用默认实现。任务内的 Python 变量和模拟世界状态随该任务持续，下一道题重新初始化。默认上下文管理直接拼接 `policy + history`，Thinking 开启，历史 thinking 保留关闭。
 
-```bash
-python appworld_qwen36.py serve --vllm-python <VLLM_PYTHON> --model-dir <MODEL_DIR> \
-  --model-manifest <MODEL_MANIFEST> --gpus <GPU_UUID_1> <GPU_UUID_2> <GPU_UUID_3> <GPU_UUID_4>
-```
+# 指标
 
-确认服务就绪后，在同一主机的另一个终端执行以下命令。`APPWORLD_PYTHON` 是安装 AppWorld 的 Python 可执行文件。若推理端口改了，运行各阶段时传入相同的 `--port`。
+- **TGC（Task Goal Completion）** 成功任务数除以任务总数，每题由 AppWorld 官方 evaluator 给出成功或失败。
+- **SGC（Scenario Goal Completion）** 三个变体**全部成功**的场景数除以完整场景数。
 
-```bash
-python appworld_qwen36.py run smoke --appworld-root <APPWORLD_ROOT> \
-  --appworld-python <APPWORLD_PYTHON> --run-root runs/initial-qwen36
-```
+# 与原论文对比
 
-把 `smoke` 依次替换为 `dev`、`normal`、`challenge`。每阶段只有在上一阶段写入通过验收的 `complete.json` 后才能运行。每次失败的尝试都留在原目录。查明故障后用 `--retry-incomplete` 保留旧尝试并创建新尝试。任务本身答错仍由 AppWorld 正常评分。
+| 项目 | 原论文 | 当前实验 |
+|---|---|---|
+| 基线 | AppWorld Initial Harness | 沿用论文默认 Harness 和完整可见历史 ReAct 循环 |
+| 骨干 | Qwen3.5-27B | **Qwen3.6-27B**，固定官方 revision（选择 3.6 的原因是一开始的参考论文使用的是 3.6 ，但是该参考论文开源的 GitHub 仓库一直无法访问，两篇论文测出来的结果几乎一样，故直接使用下载好的Qwen3.6-27B权重使用本论文的开源代码进行任务测试） |
+| 生成配置 | vLLM `0.27.1`、TP 4、温度 0、单次生成上限 65,536 | 沿用论文设置|
+| 评测规模 | 全量 Normal 168 题和 Challenge 417 题，各跑三次并报告均值与标准差 | 固定抽样 18 和 42 题，各跑一次，另外用 14 道 dev 题验收和诊断代码 |
 
-```bash
-python appworld_qwen36.py report --run-root runs/initial-qwen36
-```
-
-开发集的 `request_traces` 保留过去的可见消息、执行反馈和实际出站请求，供人工检查。测试阶段关闭额外请求记录，汇总仅发布每个子集的 TGC、SGC、覆盖率、步数和终止统计。测试子集各执行一次。论文使用 Qwen3.5-27B 全量评测三次，并未披露 AppWorld 服务总窗口。当前版本使用公开 AppWorld 的兼容参数。
+# 不确定的地方
+论文明确写出 **Telecom** 服务窗口为 262,144，没给出 **AppWorld** 服务总窗口、是否保留跨轮 thinking。现在的**AppWorld** 服务总窗口使用的是 262,144，不跨轮保留
