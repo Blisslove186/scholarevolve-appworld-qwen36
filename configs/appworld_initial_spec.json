@@ -1,0 +1,14 @@
+{
+  "environment": "appworld",
+  "context_limit_tokens": 262144,
+  "modules": {
+    "tool_interface": null,
+    "context_management": null,
+    "skills": null,
+    "memories": null,
+    "agentic_workflows": null
+  },
+  "artifacts": {},
+  "memory_guard": {"frozen": true},
+  "manifest": {"name": "initial", "members": {}, "papers": {}}
+}

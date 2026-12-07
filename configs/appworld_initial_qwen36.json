@@ -1,0 +1,36 @@
+{
+  "environment": {
+    "name": "appworld",
+    "root": "$APPWORLD_ROOT",
+    "python": "$APPWORLD_PYTHON",
+    "max_steps": 100,
+    "workers": 8,
+    "appworld_config": {
+      "random_seed": 100,
+      "raise_on_unsafe_syntax": true,
+      "raise_on_unsafe_execution": true,
+      "raise_on_extra_parameters": true
+    }
+  },
+  "backbone": {
+    "model": "Qwen/Qwen3.6-27B",
+    "base_url": "http://127.0.0.1:8000/v1",
+    "api_key_env": "BACKBONE_API_KEY",
+    "temperature": 0.0,
+    "model_args": {
+      "temperature": 0.0,
+      "max_completion_tokens": 65536,
+      "extra_body": {
+        "chat_template_kwargs": {
+          "enable_thinking": true,
+          "preserve_thinking": false
+        }
+      }
+    }
+  },
+  "research_model": {
+    "model": "gpt-5.4",
+    "base_url": "https://api.openai.com/v1",
+    "api_key_env": "OPENAI_API_KEY"
+  }
+}

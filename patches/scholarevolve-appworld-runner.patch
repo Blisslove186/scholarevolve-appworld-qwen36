@@ -1,0 +1,161 @@
+diff --git a/scholarevolve/envs/appworld/runner.py b/scholarevolve/envs/appworld/runner.py
+index 7a2785f..aacc172 100644
+--- a/scholarevolve/envs/appworld/runner.py
++++ b/scholarevolve/envs/appworld/runner.py
+@@ -17,6 +17,7 @@ import shutil
+ import sys
+ import time
+ import traceback
++import uuid
+ from concurrent.futures import ProcessPoolExecutor, as_completed
+ from pathlib import Path
+ from typing import Any
+@@ -45,11 +46,88 @@ def _configure(config: dict[str, Any]) -> None:
+     os.environ["OPENAI_API_KEY"] = key or "EMPTY"
+ 
+ 
+-def _client(config: dict[str, Any]) -> Any:
++class _DevRequestTrace:
++    """Record the actual serialized HTTP conversation for one development episode."""
++
++    def __init__(self, directory: Path, task_id: str, secret: str):
++        if not task_id or not all(char.isalnum() or char in "_-" for char in task_id):
++            raise ValueError("invalid task ID for a development trace")
++        directory.mkdir(parents=True, exist_ok=True)
++        self.path = directory / f"{task_id}.jsonl"
++        self.task_id = task_id
++        self.secret = secret
++        self.attempt_id = uuid.uuid4().hex
++        self.step = 0
++        self.sequence = 0
++        self.write("task_start")
++
++    def _redact(self, value: Any) -> Any:
++        if isinstance(value, dict):
++            return {
++                key: self._redact(item)
++                for key, item in value.items()
++                if key.lower() not in {"authorization", "proxy-authorization", "api_key", "x-api-key"}
++            }
++        if isinstance(value, list):
++            return [self._redact(item) for item in value]
++        if isinstance(value, str) and self.secret and self.secret != "EMPTY":
++            return value.replace(self.secret, "[REDACTED_PROVIDER_KEY]")
++        return value
++
++    def write(self, event: str, **fields: Any) -> None:
++        record = {"event": event, "task_id": self.task_id, "attempt_id": self.attempt_id,
++                  "step": self.step, "sequence": self.sequence, **fields}
++        with self.path.open("a", encoding="utf-8") as stream:
++            stream.write(json.dumps(self._redact(record), ensure_ascii=False) + "\n")
++
++    def client(self) -> Any:
++        from openai import DefaultHttpxClient
++
++        trace = self
++
++        class TracedClient(DefaultHttpxClient):
++            def send(self, request: Any, *args: Any, **kwargs: Any) -> Any:
++                if request.method != "POST" or not request.url.path.endswith("/chat/completions"):
++                    return super().send(request, *args, **kwargs)
++                trace.sequence += 1
++                # Only trace the JSON payload. Headers, query strings and client settings
++                # may carry authorization material and do not belong in this record.
++                trace.write("request", request=json.loads(request.content))
++                try:
++                    response = super().send(request, *args, **kwargs)
++                    response.read()
++                except Exception as error:
++                    trace.write("transport_error", error_type=type(error).__name__)
++                    raise
++                try:
++                    body = response.json()
++                except ValueError:
++                    body = None
++                trace.write("response", http_status=response.status_code, response=body)
++                return response
++
++        return TracedClient()
++
++
++def _dev_trace_directory(config: dict[str, Any]) -> Path | None:
++    value = os.environ.get("SCHOLAREVOLVE_DEV_TRACE_DIR")
++    if not value:
++        return None
++    dataset = str(config.get("dataset") or "")
++    if dataset != "dev" and not dataset.startswith("dev_"):
++        raise ValueError("request tracing is only available for a development dataset")
++    directory = Path(value)
++    if not directory.is_absolute():
++        raise ValueError("SCHOLAREVOLVE_DEV_TRACE_DIR must be an absolute path")
++    return directory
++
++
++def _client(config: dict[str, Any], trace: _DevRequestTrace | None = None) -> Any:
+     from openai import OpenAI
+ 
++    options = {"http_client": trace.client()} if trace else {}
+     return OpenAI(base_url=config["base_url"], api_key=os.environ["OPENAI_API_KEY"],
+-                  timeout=float(config.get("request_timeout") or 1200))
++                  timeout=float(config.get("request_timeout") or 1200), **options)
+ 
+ 
+ def _is_infrastructure_error(error: BaseException, stage: str) -> bool:
+@@ -78,6 +156,11 @@ def run_one_task(config: dict[str, Any], task_id: str) -> dict[str, Any]:
+     status: dict[str, Any] = {"task_id": task_id, "started_at": utc_now(), "completed": False,
+                               "steps": 0, "instruction": "", "error": None,
+                               "error_stage": None, "infra_error": False, "stopped_reason": None}
++    trace_directory = _dev_trace_directory(config)
++    trace = (_DevRequestTrace(trace_directory, task_id, os.environ["OPENAI_API_KEY"])
++             if trace_directory is not None else None)
++    if trace:
++        status["dev_trace_attempt_id"] = trace.attempt_id
+     stage = "initialization"
+     try:
+         with AppWorld(task_id=task_id, experiment_name=config["experiment_name"],
+@@ -88,7 +171,7 @@ def run_one_task(config: dict[str, Any], task_id: str) -> dict[str, Any]:
+             template = Path(config.get("prompt_template") or DEFAULT_PROMPT)
+             messages: list[dict[str, Any]] = messages_from_transcript(
+                 template.read_text(encoding="utf-8"), context)
+-            agent = load_agent(module_path=config["agent_module"], client=_client(config),
++            agent = load_agent(module_path=config["agent_module"], client=_client(config, trace),
+                                model_name=config["model"],
+                                model_args=dict(config.get("model_args") or {}),
+                                temperature=config.get("temperature"))
+@@ -102,6 +185,8 @@ def run_one_task(config: dict[str, Any], task_id: str) -> dict[str, Any]:
+                     break
+                 status["steps"] = step_index
+                 stage = "model_request"
++                if trace:
++                    trace.step = step_index
+                 step = coerce_step(agent.next_step(
+                     messages=messages,
+                     context={"step_index": step_index, "max_steps": max_steps}))
+@@ -128,12 +213,17 @@ def run_one_task(config: dict[str, Any], task_id: str) -> dict[str, Any]:
+                 save()
+             world.save_logs()
+     except Exception as error:
+-        status["error"] = f"{type(error).__name__}: {error}"
++        message = f"{type(error).__name__}: {error}"
++        details = traceback.format_exc(limit=20)
++        status["error"] = trace._redact(message) if trace else message
+         status["error_stage"] = stage
+         status["infra_error"] = _is_infrastructure_error(error, stage)
+-        status["traceback"] = traceback.format_exc(limit=20)
++        status["traceback"] = trace._redact(details) if trace else details
+     status["finished_at"] = utc_now()
+     status["trajectory"] = trajectory
++    if trace:
++        trace.write("task_end", completed=status["completed"], error_stage=status["error_stage"],
++                    infra_error=status["infra_error"], stopped_reason=status["stopped_reason"])
+     return status
+ 
+ 
+@@ -156,6 +246,7 @@ def _execute(config: dict[str, Any], task_ids: list[str]) -> dict[str, dict[str,
+ 
+ def run(config: dict[str, Any]) -> dict[str, Any]:
+     _configure(config)
++    _dev_trace_directory(config)
+     from appworld import evaluate_tasks, update_root
+ 
+     update_root(str(config["appworld_root"]))
