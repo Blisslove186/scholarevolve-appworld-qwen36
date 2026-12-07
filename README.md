@@ -13,7 +13,7 @@ Test-Normal：	  168 题 / 56 组 本实验抽样 18 题 / 6 组
 
 Test-Challenge：417 题 / 139 组 本实验抽样 42 题 / 14 组
 
-每个任务变体独立初始化 AppWorld。第一次请求包含 ScholarEvolve 沿用的 AppWorld 最小提示词和当前任务指令。随后，agent 每轮生成一个 Python 代码块，runner 抽取并执行代码，把**模型可见回答和真实执行输出**按顺序追加到历史。下一轮发送初始提示和截至当时的完整可见历史，直到任务结束或触发停止条件。一个 Python 代码块可能调用多个 AppWorld API， **100 个环境步是 runner 的循环上限**。 [官方默认 Harness](https://github.com/UCSB-NLP-Chang/ScholarEvolve/blob/3ff3c73ac4849f0693a11e64a27e4048f5743bb7/scholarevolve/harness/defaults.py) ·
+每个任务变体独立初始化 AppWorld。第一次请求发送 ScholarEvolve 沿用的 AppWorld 最小提示词和当前任务指令，随后 agent 每轮生成一个 Python 代码块，runner 抽取并执行代码，把**模型可见回答和真实执行输出**按顺序追加到历史。下一轮发送初始提示和截至当时的完整可见历史，直到任务结束或触发停止条件。每题 runner 的上限为 100 步，单次生成上限 65,536， 服务总窗口。 
 
 工具接口、上下文管理、技能、记忆和工作流均使用默认实现。任务内的 Python 变量和模拟世界状态随该任务持续，下一道题重新初始化。默认上下文管理直接拼接 `policy + history`，Thinking 开启，历史 thinking 保留关闭。
 
@@ -32,4 +32,5 @@ Test-Challenge：417 题 / 139 组 本实验抽样 42 题 / 14 组
 | 评测规模 | 全量 Normal 168 题和 Challenge 417 题，各跑三次并报告均值与标准差 | 固定抽样 18 和 42 题，各跑一次，另外用 14 道 dev 题验收和诊断代码 |
 
 ## 不确定的地方
-论文明确写出 **Telecom** 服务窗口为 262,144，没给出 **AppWorld** 服务总窗口、是否保留跨轮 thinking。现在的**AppWorld** 服务总窗口使用的是 262,144，不跨轮保留
+论文明确写出 **Telecom** 服务总窗口（一次调用里能容纳的 输入 + 本轮生成 的 token 总数上限）为 262,144，没给出 **AppWorld** 服务总窗口。现在的**AppWorld** 服务总窗口使用的是 262,144 。
+论文没给出是否保留跨轮 thinking ，目前的实验设置为不跨轮保留。
