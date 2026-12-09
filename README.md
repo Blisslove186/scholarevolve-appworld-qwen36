@@ -39,4 +39,4 @@ Test-Challenge：417 题 / 139 组 本实验抽样 42 题 / 14 组 （现已扩�
 ## 代码更新说明
 v2 版本：
 
-固定修复版数据库依赖：AppWorld 环境固定 SQLModel 0.0.44、SQLAlchemy 2.0.52 和 greenlet 3.5.6，解决已复现的日期字段写入失败和状态变更计数未保存问题。
+固定修复版数据库依赖：AppWorld 环境固定 SQLModel 0.0.44、SQLAlchemy 2.0.52 和 greenlet 3.5.6，解决日期字段写入失败和状态变更计数未保存问题。
