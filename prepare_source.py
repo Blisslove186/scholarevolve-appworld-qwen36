@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 RUNNER_PATCH = HERE / "patches" / "scholarevolve-appworld-runner.patch"
 FILES = (
     "appworld_qwen36.py", "devcheck.py", "protocol.py", "model_manifest.py",
+    "expansion_collect.py", "expansion_plan.py", "expansion_run.py", "run-expanded-in-docker.sh",
     "configs/appworld_initial_qwen36.json", "configs/appworld_initial_spec.json",
 )
 
@@ -43,6 +44,8 @@ def prepare(directory: Path, source: str) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         with (HERE / name).open("rb") as source_file, target.open("xb") as target_file:
             shutil.copyfileobj(source_file, target_file)
+    shutil.copytree(HERE / "repair", directory / "repair",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     with (HERE / "README.md").open("rb") as source_file, (directory / "APPWORLD_QWEN36.md").open("xb") as target_file:
         shutil.copyfileobj(source_file, target_file)
     print(f"Prepared {directory} from {REVISION}")
